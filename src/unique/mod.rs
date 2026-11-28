@@ -19,10 +19,7 @@ use core::mem;
 use core::ptr::{self, NonNull};
 use core::slice;
 use core::str;
-use core_alloc::alloc::{alloc, dealloc, Layout};
-
-#[cfg(feature = "allocator_api")]
-use core_alloc::alloc::{AllocError, Allocator};
+use core_alloc::alloc::{alloc, dealloc, AllocError, Allocator, Layout};
 
 pub use alloc::AllocErr;
 pub use emplace::{Emplace, EmplaceSlice, EmplaceStr};

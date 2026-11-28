@@ -54,15 +54,14 @@ rayon = { version = "=1.10.0" }
 rayon-core = { version = "=1.12.1" }
 
 [features]
-default = []
-collections = []
-boxed = []
-allocator_api = []
+default = ["shared", "unique"]
+shared = []
+unique = []
 std = []
 serde = ["dep:serde"]
 
 # Feature for bumpalo's internal development only. Do not use!
-bench_allocator_api = ["allocator_api", "blink-alloc/nightly"]
+bench_allocator_api = ["unique", "blink-alloc/nightly"]
 
 # [profile.bench]
 # debug = true
