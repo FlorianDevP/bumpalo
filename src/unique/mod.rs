@@ -1,11 +1,5 @@
 //! Unique Bump allocation arena.
 //!
-//! [`Bump`]: ../struct.Bump.html
-
-#[cfg(feature = "boxed")]
-pub mod boxed;
-#[cfg(feature = "collections")]
-pub mod collections;
 
 mod alloc;
 mod emplace;

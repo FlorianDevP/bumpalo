@@ -12,6 +12,8 @@
 //!
 //! For more details, see std::str
 
+use core_alloc::boxed::Box;
+
 #[allow(missing_docs)]
 pub mod lossy;
 
@@ -40,4 +42,16 @@ static UTF8_CHAR_WIDTH: [u8; 256] = [
 #[inline]
 pub fn utf8_char_width(b: u8) -> usize {
     UTF8_CHAR_WIDTH[b as usize] as usize
+}
+
+/// Internal; same as `from_boxed_utf8_unchecked` but allocator-generic. Name
+/// probably not suitable for being made `pub` as-is.
+#[must_use]
+#[inline]
+pub(crate) unsafe fn from_boxed_utf8_unchecked_in<A: core::alloc::Allocator>(
+    v: Box<[u8], A>,
+) -> Box<str, A> {
+    let (ptr, alloc) = Box::into_raw_with_allocator(v);
+    // SAFETY: Upheld by caller.
+    unsafe { Box::from_raw_in(ptr as *mut str, alloc) }
 }

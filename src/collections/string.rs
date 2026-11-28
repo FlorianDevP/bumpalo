@@ -52,20 +52,18 @@
 //! assert_eq!(bytes, [240, 159, 146, 150]);
 //! ```
 
-use crate::collections::str::lossy;
-use crate::collections::vec::Vec;
-use crate::Bump;
+use super::str::lossy;
+use core::alloc::Allocator;
 use core::borrow::{Borrow, BorrowMut};
 use core::char::decode_utf16;
 use core::fmt;
 use core::hash;
-use core::iter::FusedIterator;
-use core::mem;
-use core::ops::Bound::{Excluded, Included, Unbounded};
-use core::ops::{self, Add, AddAssign, Index, IndexMut, RangeBounds};
+use core::ops::{self, Add, AddAssign, Index, IndexMut};
 use core::ptr;
-use core::str::{self, Chars, Utf8Error};
+use core::str::{self, Utf8Error};
 use core_alloc::borrow::Cow;
+use core_alloc::boxed::Box;
+use core_alloc::vec::Vec;
 
 /// Like the [`format!`] macro, but for creating [`bumpalo::collections::String`]s.
 ///
@@ -75,7 +73,19 @@ use core_alloc::borrow::Cow;
 /// # Examples
 ///
 /// ```
-/// use bumpalo::Bump;
+/// use bumpalo::shared::Bump;
+///
+/// let b = Bump::new();
+///
+/// let who = "World";
+/// let s = bumpalo::format!(in b.clone(), "Hello, {who}!");
+/// assert_eq!(s, "Hello, World!")
+/// ```
+///
+/// Or using the unique allocator:
+///
+/// ```
+/// use bumpalo::unique::Bump;
 ///
 /// let b = Bump::new();
 ///
@@ -115,7 +125,17 @@ macro_rules! format {
 /// You can create a `String` from a literal string with [`String::from_str_in`]:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
+///
+/// let b = Bump::new();
+///
+/// let hello = String::from_str_in("Hello, world!", b.clone());
+/// ```
+///
+/// You can also create a `String` using [`bumpalo::unique::Bump`]:
+///
+/// ```
+/// use bumpalo::{unique::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
@@ -126,11 +146,11 @@ macro_rules! format {
 /// append a [`&str`] with the [`push_str`] method:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
-/// let mut hello = String::from_str_in("Hello, ", &b);
+/// let mut hello = String::from_str_in("Hello, ", b.clone());
 ///
 /// hello.push('w');
 /// hello.push_str("orld!");
@@ -144,12 +164,12 @@ macro_rules! format {
 /// the [`from_utf8`] method:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
 /// // some bytes, in a vector
-/// let sparkle_heart = bumpalo::vec![in &b; 240, 159, 146, 150];
+/// let sparkle_heart = bumpalo::vec![in b.clone(); 240, 159, 146, 150];
 ///
 /// // We know these bytes are valid, so we'll use `unwrap()`.
 /// let sparkle_heart = String::from_utf8(sparkle_heart).unwrap();
@@ -166,13 +186,13 @@ macro_rules! format {
 /// function which takes a [`&str`] by using an ampersand (`&`):
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
 /// fn takes_str(s: &str) { }
 ///
-/// let s = String::from_str_in("Hello", &b);
+/// let s = String::from_str_in("Hello", b.clone());
 ///
 /// takes_str(&s);
 /// ```
@@ -190,7 +210,7 @@ macro_rules! format {
 /// means to do. For that reason, the following example will not compile.
 ///
 /// ```compile_fail,E0277
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// trait TraitExample {}
 ///
@@ -199,7 +219,7 @@ macro_rules! format {
 /// fn example_func<A: TraitExample>(example_arg: A) {}
 ///
 /// let b = Bump::new();
-/// let example_string = String::from_str_in("example_string", &b);
+/// let example_string = String::from_str_in("example_string", b.clone());
 /// example_func(&example_string);
 /// ```
 ///
@@ -227,12 +247,12 @@ macro_rules! format {
 /// methods:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 /// use std::mem;
 ///
 /// let b = Bump::new();
 ///
-/// let mut story = String::from_str_in("Once upon a time...", &b);
+/// let mut story = String::from_str_in("Once upon a time...", b.clone());
 ///
 /// let ptr = story.as_mut_ptr();
 /// let len = story.len();
@@ -247,9 +267,9 @@ macro_rules! format {
 /// // We can re-build a String out of ptr, len, and capacity. This is all
 /// // unsafe because we are responsible for making sure the components are
 /// // valid:
-/// let s = unsafe { String::from_raw_parts_in(ptr, len, capacity, &b) } ;
+/// let s = unsafe { String::from_raw_parts_in(ptr, len, capacity, b.clone()) } ;
 ///
-/// assert_eq!(String::from_str_in("Once upon a time...", &b), s);
+/// assert_eq!(String::from_str_in("Once upon a time...", b.clone()), s);
 /// ```
 ///
 /// [`as_ptr`]: https://doc.rust-lang.org/std/primitive.str.html#method.as_ptr
@@ -260,11 +280,11 @@ macro_rules! format {
 /// re-allocate. For example, consider this program:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
-/// let mut s = String::new_in(&b);
+/// let mut s = String::new_in(b.clone());
 ///
 /// println!("{}", s.capacity());
 ///
@@ -290,11 +310,11 @@ macro_rules! format {
 /// [`with_capacity_in`] method to allocate the correct capacity initially:
 ///
 /// ```
-/// use bumpalo::{Bump, collections::String};
+/// use bumpalo::{shared::Bump, collections::String};
 ///
 /// let b = Bump::new();
 ///
-/// let mut s = String::with_capacity_in(25, &b);
+/// let mut s = String::with_capacity_in(25, b.clone());
 ///
 /// println!("{}", s.capacity());
 ///
@@ -323,8 +343,8 @@ macro_rules! format {
 /// [`Deref`]: https://doc.rust-lang.org/std/ops/trait.Deref.html
 /// [`as_str()`]: struct.String.html#method.as_str
 #[derive(PartialOrd, Eq, Ord)]
-pub struct String<'bump> {
-    vec: Vec<'bump, u8>,
+pub struct String<A: Allocator> {
+    vec: Vec<u8, A>,
 }
 
 /// A possible error value when converting a `String` from a UTF-8 byte vector.
@@ -367,8 +387,8 @@ pub struct String<'bump> {
 /// assert_eq!(bumpalo::vec![in &b; 0, 159], value.unwrap_err().into_bytes());
 /// ```
 #[derive(Debug)]
-pub struct FromUtf8Error<'bump> {
-    bytes: Vec<'bump, u8>,
+pub struct FromUtf8Error<A: Allocator> {
+    bytes: Vec<u8, A>,
     error: Utf8Error,
 }
 
@@ -396,7 +416,7 @@ pub struct FromUtf8Error<'bump> {
 #[derive(Debug)]
 pub struct FromUtf16Error(());
 
-impl<'bump> String<'bump> {
+impl<A: Allocator> String<A> {
     /// Creates a new empty `String`.
     ///
     /// Given that the `String` is empty, this will not allocate any initial
@@ -420,9 +440,9 @@ impl<'bump> String<'bump> {
     /// let s = String::new_in(&b);
     /// ```
     #[inline]
-    pub fn new_in(bump: &'bump Bump) -> String<'bump> {
+    pub fn new_in(alloc: A) -> String<A> {
         String {
-            vec: Vec::new_in(bump),
+            vec: Vec::new_in(alloc),
         }
     }
 
@@ -468,9 +488,9 @@ impl<'bump> String<'bump> {
     /// s.push('a');
     /// ```
     #[inline]
-    pub fn with_capacity_in(capacity: usize, bump: &'bump Bump) -> String<'bump> {
+    pub fn with_capacity_in(capacity: usize, alloc: A) -> String<A> {
         String {
-            vec: Vec::with_capacity_in(capacity, bump),
+            vec: Vec::with_capacity_in(capacity, alloc),
         }
     }
 
@@ -543,7 +563,7 @@ impl<'bump> String<'bump> {
     /// [`FromUtf8Error`]: struct.FromUtf8Error.html
     /// [`Err`]: https://doc.rust-lang.org/std/result/enum.Result.html#variant.Err
     #[inline]
-    pub fn from_utf8(vec: Vec<'bump, u8>) -> Result<String<'bump>, FromUtf8Error<'bump>> {
+    pub fn from_utf8(vec: Vec<u8, A>) -> Result<String<A>, FromUtf8Error<A>> {
         match str::from_utf8(&vec) {
             Ok(..) => Ok(String { vec }),
             Err(e) => Err(FromUtf8Error {
@@ -603,25 +623,27 @@ impl<'bump> String<'bump> {
     ///
     /// assert_eq!("Hello �World", output);
     /// ```
-    pub fn from_utf8_lossy_in(v: &[u8], bump: &'bump Bump) -> String<'bump> {
+    pub fn from_utf8_lossy_in(v: &[u8], alloc: A) -> String<A> {
         let mut iter = lossy::Utf8Lossy::from_bytes(v).chunks();
 
         let (first_valid, first_broken) = if let Some(chunk) = iter.next() {
             let lossy::Utf8LossyChunk { valid, broken } = chunk;
             if valid.len() == v.len() {
                 debug_assert!(broken.is_empty());
+                let mut value = Vec::new_in(alloc);
+                value.extend(v);
                 unsafe {
-                    return String::from_utf8_unchecked(Vec::from_iter_in(v.iter().cloned(), bump));
+                    return String::from_utf8_unchecked(value);
                 }
             }
             (valid, broken)
         } else {
-            return String::from_str_in("", bump);
+            return String::from_str_in("", alloc);
         };
 
         const REPLACEMENT: &str = "\u{FFFD}";
 
-        let mut res = String::with_capacity_in(v.len(), bump);
+        let mut res = String::with_capacity_in(v.len(), alloc);
         res.push_str(first_valid);
         if !first_broken.is_empty() {
             res.push_str(REPLACEMENT);
@@ -659,8 +681,8 @@ impl<'bump> String<'bump> {
     /// let v = &[0xD834, 0xDD1E, 0x006d, 0x0075, 0xD800, 0x0069, 0x0063];
     /// assert!(String::from_utf16_in(v, &b).is_err());
     /// ```
-    pub fn from_utf16_in(v: &[u16], bump: &'bump Bump) -> Result<String<'bump>, FromUtf16Error> {
-        let mut ret = String::with_capacity_in(v.len(), bump);
+    pub fn from_utf16_in(v: &[u16], alloc: A) -> Result<String<A>, FromUtf16Error> {
+        let mut ret = String::with_capacity_in(v.len(), alloc);
         for c in decode_utf16(v.iter().cloned()) {
             if let Ok(c) = c {
                 ret.push(c);
@@ -684,9 +706,9 @@ impl<'bump> String<'bump> {
     /// assert_eq!(s, "hello");
     /// ```
     #[inline]
-    pub fn from_str_in(s: &str, bump: &'bump Bump) -> String<'bump> {
+    pub fn from_str_in(s: &str, alloc: A) -> String<A> {
         let len = s.len();
-        let mut t = String::with_capacity_in(len, bump);
+        let mut t = String::with_capacity_in(len, alloc);
         // SAFETY:
         // * `src` is valid for reads of `s.len()` bytes by virtue of being an allocated `&str`.
         // * `dst` is valid for writes of `s.len()` bytes as `String::with_capacity_in(s.len(), bump)`
@@ -713,8 +735,8 @@ impl<'bump> String<'bump> {
     /// let s = String::from_iter_in(['h', 'e', 'l', 'l', 'o'].iter().cloned(), &b);
     /// assert_eq!(s, "hello");
     /// ```
-    pub fn from_iter_in<I: IntoIterator<Item = char>>(iter: I, bump: &'bump Bump) -> String<'bump> {
-        let mut s = String::new_in(bump);
+    pub fn from_iter_in<I: IntoIterator<Item = char>>(iter: I, alloc: A) -> String<A> {
+        let mut s = String::new_in(alloc);
         for c in iter {
             s.push(c);
         }
@@ -770,10 +792,10 @@ impl<'bump> String<'bump> {
         buf: *mut u8,
         length: usize,
         capacity: usize,
-        bump: &'bump Bump,
-    ) -> String<'bump> {
+        alloc: A,
+    ) -> String<A> {
         String {
-            vec: Vec::from_raw_parts_in(buf, length, capacity, bump),
+            vec: Vec::from_raw_parts_in(buf, length, capacity, alloc),
         }
     }
 
@@ -810,26 +832,15 @@ impl<'bump> String<'bump> {
     /// assert_eq!("💖", sparkle_heart);
     /// ```
     #[inline]
-    pub unsafe fn from_utf8_unchecked(bytes: Vec<'bump, u8>) -> String<'bump> {
+    pub unsafe fn from_utf8_unchecked(bytes: Vec<u8, A>) -> String<A> {
         String { vec: bytes }
     }
 
-    /// Returns a shared reference to the allocator backing this `String`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use bumpalo::{Bump, collections::String};
-    ///
-    /// // uses the same allocator as the provided `String`
-    /// fn copy_string<'bump>(s: &String<'bump>) -> &'bump str {
-    ///     s.bump().alloc_str(s.as_str())
-    /// }
-    /// ```
+    /// Returns a shared reference to the underlying allocator.
     #[inline]
     #[must_use]
-    pub fn bump(&self) -> &'bump Bump {
-        self.vec.bump()
+    pub fn allocator(&self) -> &A {
+        self.vec.allocator()
     }
 
     /// Converts a `String` into a byte vector.
@@ -841,25 +852,28 @@ impl<'bump> String<'bump> {
     /// Basic usage:
     ///
     /// ```
-    /// use bumpalo::{Bump, collections::String};
+    /// use bumpalo::{shared::Bump, collections::String};
     ///
     /// let b = Bump::new();
     ///
-    /// let s = String::from_str_in("hello", &b);
+    /// let s = String::from_str_in("hello", b);
     ///
     /// assert_eq!(s.into_bytes(), [104, 101, 108, 108, 111]);
     /// ```
     #[inline]
-    pub fn into_bytes(self) -> Vec<'bump, u8> {
+    pub fn into_bytes(self) -> Vec<u8, A> {
         self.vec
     }
 
-    /// Convert this `String<'bump>` into a `&'bump str`. This is analogous to
-    /// [`std::string::String::into_boxed_str`][into_boxed_str].
+    /// Converts this `String` into a <code>[Box]<[str]></code>.
     ///
-    /// [into_boxed_str]: https://doc.rust-lang.org/std/string/struct.String.html#method.into_boxed_str
+    /// Before doing the conversion, this method discards excess capacity like [`shrink_to_fit`].
+    /// Note that this call may reallocate and copy the bytes of the string.
     ///
-    /// # Example
+    /// [`shrink_to_fit`]: String::shrink_to_fit
+    /// [str]: prim@str "str"
+    ///
+    /// # Examples
     ///
     /// ```
     /// use bumpalo::{Bump, collections::String};
@@ -868,15 +882,12 @@ impl<'bump> String<'bump> {
     ///
     /// let s = String::from_str_in("foo", &b);
     ///
-    /// assert_eq!(s.into_bump_str(), "foo");
+    /// assert_eq!(s.into_boxed_str(), "foo");
     /// ```
-    pub fn into_bump_str(self) -> &'bump str {
-        let s = unsafe {
-            let s = self.as_str();
-            mem::transmute(s)
-        };
-        mem::forget(self);
-        s
+    pub fn into_boxed_str(self) -> Box<str, A> {
+        let slice = self.vec.into_boxed_slice();
+        // ignore-tidy-undocumented-unsafe
+        unsafe { super::str::from_boxed_utf8_unchecked_in(slice) }
     }
 
     /// Extracts a string slice containing the entire `String`.
@@ -941,7 +952,7 @@ impl<'bump> String<'bump> {
     /// ```
     #[inline]
     pub fn push_str(&mut self, string: &str) {
-        self.vec.extend_from_slice_copy(string.as_bytes())
+        self.vec.extend(string.as_bytes())
     }
 
     /// Returns this `String`'s capacity, in bytes.
@@ -1296,13 +1307,13 @@ impl<'bump> String<'bump> {
     where
         F: FnMut(char) -> bool,
     {
-        struct SetLenOnDrop<'a, 'bump> {
-            s: &'a mut String<'bump>,
+        struct SetLenOnDrop<'a, A: Allocator> {
+            s: &'a mut String<A>,
             idx: usize,
             del_bytes: usize,
         }
 
-        impl<'a, 'bump> Drop for SetLenOnDrop<'a, 'bump> {
+        impl<'a, A: Allocator> Drop for SetLenOnDrop<'a, A> {
             fn drop(&mut self) {
                 let new_len = self.idx - self.del_bytes;
                 debug_assert!(new_len <= self.s.len());
@@ -1468,7 +1479,7 @@ impl<'bump> String<'bump> {
     /// assert_eq!(s, "olleh");
     /// ```
     #[inline]
-    pub unsafe fn as_mut_vec(&mut self) -> &mut Vec<'bump, u8> {
+    pub unsafe fn as_mut_vec(&mut self) -> &mut Vec<u8, A> {
         &mut self.vec
     }
 
@@ -1542,7 +1553,10 @@ impl<'bump> String<'bump> {
     /// assert_eq!(world, "World!");
     /// ```
     #[inline]
-    pub fn split_off(&mut self, at: usize) -> String<'bump> {
+    pub fn split_off(&mut self, at: usize) -> String<A>
+    where
+        A: Clone,
+    {
         assert!(self.is_char_boundary(at));
         let other = self.vec.split_off(at);
         unsafe { String::from_utf8_unchecked(other) }
@@ -1574,130 +1588,9 @@ impl<'bump> String<'bump> {
     pub fn clear(&mut self) {
         self.vec.clear()
     }
-
-    /// Creates a draining iterator that removes the specified range in the `String`
-    /// and yields the removed `chars`.
-    ///
-    /// Note: The element range is removed even if the iterator is not
-    /// consumed until the end.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the starting point or end point do not lie on a [`char`]
-    /// boundary, or if they're out of bounds.
-    ///
-    /// [`char`]: https://doc.rust-lang.org/std/primitive.char.html
-    ///
-    /// # Examples
-    ///
-    /// Basic usage:
-    ///
-    /// ```
-    /// use bumpalo::{Bump, collections::String};
-    ///
-    /// let b = Bump::new();
-    ///
-    /// let mut s = String::from_str_in("α is alpha, β is beta", &b);
-    /// let beta_offset = s.find('β').unwrap_or(s.len());
-    ///
-    /// // Remove the range up until the β from the string
-    /// let t = String::from_iter_in(s.drain(..beta_offset), &b);
-    /// assert_eq!(t, "α is alpha, ");
-    /// assert_eq!(s, "β is beta");
-    ///
-    /// // A full range clears the string
-    /// drop(s.drain(..));
-    /// assert_eq!(s, "");
-    /// ```
-    pub fn drain<'a, R>(&'a mut self, range: R) -> Drain<'a, 'bump>
-    where
-        R: RangeBounds<usize>,
-    {
-        // Memory safety
-        //
-        // The String version of Drain does not have the memory safety issues
-        // of the vector version. The data is just plain bytes.
-        // Because the range removal happens in Drop, if the Drain iterator is leaked,
-        // the removal will not happen.
-        let len = self.len();
-        let start = match range.start_bound() {
-            Included(&n) => n,
-            Excluded(&n) => n + 1,
-            Unbounded => 0,
-        };
-        let end = match range.end_bound() {
-            Included(&n) => n + 1,
-            Excluded(&n) => n,
-            Unbounded => len,
-        };
-
-        // Take out two simultaneous borrows. The &mut String won't be accessed
-        // until iteration is over, in Drop.
-        let self_ptr = self as *mut _;
-        // slicing does the appropriate bounds checks
-        let chars_iter = self[start..end].chars();
-
-        Drain {
-            start,
-            end,
-            iter: chars_iter,
-            string: self_ptr,
-        }
-    }
-
-    /// Removes the specified range in the string,
-    /// and replaces it with the given string.
-    /// The given string doesn't need to be the same length as the range.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the starting point or end point do not lie on a [`char`]
-    /// boundary, or if they're out of bounds.
-    ///
-    /// [`char`]: https://doc.rust-lang.org/std/primitive.char.html
-    /// [`Vec::splice`]: ../vec/struct.Vec.html#method.splice
-    ///
-    /// # Examples
-    ///
-    /// Basic usage:
-    ///
-    /// ```
-    /// use bumpalo::{Bump, collections::String};
-    ///
-    /// let b = Bump::new();
-    ///
-    /// let mut s = String::from_str_in("α is alpha, β is beta", &b);
-    /// let beta_offset = s.find('β').unwrap_or(s.len());
-    ///
-    /// // Replace the range up until the β from the string
-    /// s.replace_range(..beta_offset, "Α is capital alpha; ");
-    /// assert_eq!(s, "Α is capital alpha; β is beta");
-    /// ```
-    pub fn replace_range<R>(&mut self, range: R, replace_with: &str)
-    where
-        R: RangeBounds<usize>,
-    {
-        // Memory safety
-        //
-        // Replace_range does not have the memory safety issues of a vector Splice.
-        // of the vector version. The data is just plain bytes.
-
-        match range.start_bound() {
-            Included(&n) => assert!(self.is_char_boundary(n)),
-            Excluded(&n) => assert!(self.is_char_boundary(n + 1)),
-            Unbounded => {}
-        };
-        match range.end_bound() {
-            Included(&n) => assert!(self.is_char_boundary(n + 1)),
-            Excluded(&n) => assert!(self.is_char_boundary(n)),
-            Unbounded => {}
-        };
-
-        unsafe { self.as_mut_vec() }.splice(range, replace_with.bytes());
-    }
 }
 
-impl<'bump> FromUtf8Error<'bump> {
+impl<A: Allocator> FromUtf8Error<A> {
     /// Returns a slice of bytes that were attempted to convert to a `String`.
     ///
     /// # Examples
@@ -1742,7 +1635,7 @@ impl<'bump> FromUtf8Error<'bump> {
     ///
     /// assert_eq!(bumpalo::vec![in &b; 0, 159], value.unwrap_err().into_bytes());
     /// ```
-    pub fn into_bytes(self) -> Vec<'bump, u8> {
+    pub fn into_bytes(self) -> Vec<u8, A> {
         self.bytes
     }
 
@@ -1780,7 +1673,7 @@ impl<'bump> FromUtf8Error<'bump> {
     }
 }
 
-impl<'bump> fmt::Display for FromUtf8Error<'bump> {
+impl<A: Allocator> fmt::Display for FromUtf8Error<A> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Display::fmt(&self.error, f)
     }
@@ -1792,7 +1685,7 @@ impl fmt::Display for FromUtf16Error {
     }
 }
 
-impl<'bump> Clone for String<'bump> {
+impl<A: Allocator + Clone> Clone for String<A> {
     fn clone(&self) -> Self {
         String {
             vec: self.vec.clone(),
@@ -1804,7 +1697,7 @@ impl<'bump> Clone for String<'bump> {
     }
 }
 
-impl<'bump> Extend<char> for String<'bump> {
+impl<A: Allocator> Extend<char> for String<A> {
     fn extend<I: IntoIterator<Item = char>>(&mut self, iter: I) {
         let iterator = iter.into_iter();
         let (lower_bound, _) = iterator.size_hint();
@@ -1815,13 +1708,13 @@ impl<'bump> Extend<char> for String<'bump> {
     }
 }
 
-impl<'a, 'bump> Extend<&'a char> for String<'bump> {
+impl<'a, A: Allocator> Extend<&'a char> for String<A> {
     fn extend<I: IntoIterator<Item = &'a char>>(&mut self, iter: I) {
         self.extend(iter.into_iter().cloned());
     }
 }
 
-impl<'a, 'bump> Extend<&'a str> for String<'bump> {
+impl<'a, A: Allocator> Extend<&'a str> for String<A> {
     fn extend<I: IntoIterator<Item = &'a str>>(&mut self, iter: I) {
         for s in iter {
             self.push_str(s)
@@ -1829,15 +1722,15 @@ impl<'a, 'bump> Extend<&'a str> for String<'bump> {
     }
 }
 
-impl<'bump> Extend<String<'bump>> for String<'bump> {
-    fn extend<I: IntoIterator<Item = String<'bump>>>(&mut self, iter: I) {
+impl<A: Allocator, B: Allocator> Extend<String<B>> for String<A> {
+    fn extend<I: IntoIterator<Item = String<B>>>(&mut self, iter: I) {
         for s in iter {
             self.push_str(&s)
         }
     }
 }
 
-impl<'bump> Extend<core_alloc::string::String> for String<'bump> {
+impl<A: Allocator> Extend<core_alloc::string::String> for String<A> {
     fn extend<I: IntoIterator<Item = core_alloc::string::String>>(&mut self, iter: I) {
         for s in iter {
             self.push_str(&s)
@@ -1845,7 +1738,7 @@ impl<'bump> Extend<core_alloc::string::String> for String<'bump> {
     }
 }
 
-impl<'a, 'bump> Extend<Cow<'a, str>> for String<'bump> {
+impl<'a, A: Allocator> Extend<Cow<'a, str>> for String<A> {
     fn extend<I: IntoIterator<Item = Cow<'a, str>>>(&mut self, iter: I) {
         for s in iter {
             self.push_str(&s)
@@ -1853,23 +1746,23 @@ impl<'a, 'bump> Extend<Cow<'a, str>> for String<'bump> {
     }
 }
 
-impl<'bump> PartialEq for String<'bump> {
+impl<A: Allocator, B: Allocator> PartialEq<String<B>> for String<A> {
     #[inline]
-    fn eq(&self, other: &String) -> bool {
+    fn eq(&self, other: &String<B>) -> bool {
         PartialEq::eq(&self[..], &other[..])
     }
 }
 
 macro_rules! impl_eq {
     ($lhs:ty, $rhs: ty) => {
-        impl<'a, 'bump> PartialEq<$rhs> for $lhs {
+        impl<'a, A: Allocator> PartialEq<$rhs> for $lhs {
             #[inline]
             fn eq(&self, other: &$rhs) -> bool {
                 PartialEq::eq(&self[..], &other[..])
             }
         }
 
-        impl<'a, 'b, 'bump> PartialEq<$lhs> for $rhs {
+        impl<'a, 'b, A: Allocator> PartialEq<$lhs> for $rhs {
             #[inline]
             fn eq(&self, other: &$lhs) -> bool {
                 PartialEq::eq(&self[..], &other[..])
@@ -1878,26 +1771,26 @@ macro_rules! impl_eq {
     };
 }
 
-impl_eq! { String<'bump>, str }
-impl_eq! { String<'bump>, &'a str }
-impl_eq! { Cow<'a, str>, String<'bump> }
-impl_eq! { core_alloc::string::String, String<'bump> }
+impl_eq! { String<A>, str }
+impl_eq! { String<A>, &'a str }
+impl_eq! { Cow<'a, str>, String<A> }
+impl_eq! { core_alloc::string::String, String<A> }
 
-impl<'bump> fmt::Display for String<'bump> {
+impl<A: Allocator> fmt::Display for String<A> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Display::fmt(&**self, f)
     }
 }
 
-impl<'bump> fmt::Debug for String<'bump> {
+impl<A: Allocator> fmt::Debug for String<A> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(&**self, f)
     }
 }
 
-impl<'bump> hash::Hash for String<'bump> {
+impl<A: Allocator> hash::Hash for String<A> {
     #[inline]
     fn hash<H: hash::Hasher>(&self, hasher: &mut H) {
         (**self).hash(hasher)
@@ -1953,27 +1846,27 @@ impl<'bump> hash::Hash for String<'bump> {
 /// let b = " world";
 /// let c = String::from_str_in(a, &bump) + b;
 /// ```
-impl<'a, 'bump> Add<&'a str> for String<'bump> {
-    type Output = String<'bump>;
+impl<'a, A: Allocator> Add<&'a str> for String<A> {
+    type Output = String<A>;
 
     #[inline]
-    fn add(mut self, other: &str) -> String<'bump> {
+    fn add(mut self, other: &str) -> String<A> {
         self.push_str(other);
         self
     }
 }
 
-/// Implements the `+=` operator for appending to a `String<'bump>`.
+/// Implements the `+=` operator for appending to a `String<A>`.
 ///
 /// This has the same behavior as the [`push_str`][String::push_str] method.
-impl<'a, 'bump> AddAssign<&'a str> for String<'bump> {
+impl<'a, A: Allocator> AddAssign<&'a str> for String<A> {
     #[inline]
     fn add_assign(&mut self, other: &str) {
         self.push_str(other);
     }
 }
 
-impl<'bump> ops::Index<ops::Range<usize>> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::Range<usize>> for String<A> {
     type Output = str;
 
     #[inline]
@@ -1981,7 +1874,7 @@ impl<'bump> ops::Index<ops::Range<usize>> for String<'bump> {
         &self[..][index]
     }
 }
-impl<'bump> ops::Index<ops::RangeTo<usize>> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::RangeTo<usize>> for String<A> {
     type Output = str;
 
     #[inline]
@@ -1989,7 +1882,7 @@ impl<'bump> ops::Index<ops::RangeTo<usize>> for String<'bump> {
         &self[..][index]
     }
 }
-impl<'bump> ops::Index<ops::RangeFrom<usize>> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::RangeFrom<usize>> for String<A> {
     type Output = str;
 
     #[inline]
@@ -1997,7 +1890,7 @@ impl<'bump> ops::Index<ops::RangeFrom<usize>> for String<'bump> {
         &self[..][index]
     }
 }
-impl<'bump> ops::Index<ops::RangeFull> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::RangeFull> for String<A> {
     type Output = str;
 
     #[inline]
@@ -2005,7 +1898,7 @@ impl<'bump> ops::Index<ops::RangeFull> for String<'bump> {
         unsafe { str::from_utf8_unchecked(&self.vec) }
     }
 }
-impl<'bump> ops::Index<ops::RangeInclusive<usize>> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::RangeInclusive<usize>> for String<A> {
     type Output = str;
 
     #[inline]
@@ -2013,7 +1906,7 @@ impl<'bump> ops::Index<ops::RangeInclusive<usize>> for String<'bump> {
         Index::index(&**self, index)
     }
 }
-impl<'bump> ops::Index<ops::RangeToInclusive<usize>> for String<'bump> {
+impl<A: Allocator> ops::Index<ops::RangeToInclusive<usize>> for String<A> {
     type Output = str;
 
     #[inline]
@@ -2022,44 +1915,44 @@ impl<'bump> ops::Index<ops::RangeToInclusive<usize>> for String<'bump> {
     }
 }
 
-impl<'bump> ops::IndexMut<ops::Range<usize>> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::Range<usize>> for String<A> {
     #[inline]
     fn index_mut(&mut self, index: ops::Range<usize>) -> &mut str {
         &mut self[..][index]
     }
 }
-impl<'bump> ops::IndexMut<ops::RangeTo<usize>> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::RangeTo<usize>> for String<A> {
     #[inline]
     fn index_mut(&mut self, index: ops::RangeTo<usize>) -> &mut str {
         &mut self[..][index]
     }
 }
-impl<'bump> ops::IndexMut<ops::RangeFrom<usize>> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::RangeFrom<usize>> for String<A> {
     #[inline]
     fn index_mut(&mut self, index: ops::RangeFrom<usize>) -> &mut str {
         &mut self[..][index]
     }
 }
-impl<'bump> ops::IndexMut<ops::RangeFull> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::RangeFull> for String<A> {
     #[inline]
     fn index_mut(&mut self, _index: ops::RangeFull) -> &mut str {
         unsafe { str::from_utf8_unchecked_mut(&mut *self.vec) }
     }
 }
-impl<'bump> ops::IndexMut<ops::RangeInclusive<usize>> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::RangeInclusive<usize>> for String<A> {
     #[inline]
     fn index_mut(&mut self, index: ops::RangeInclusive<usize>) -> &mut str {
         IndexMut::index_mut(&mut **self, index)
     }
 }
-impl<'bump> ops::IndexMut<ops::RangeToInclusive<usize>> for String<'bump> {
+impl<A: Allocator> ops::IndexMut<ops::RangeToInclusive<usize>> for String<A> {
     #[inline]
     fn index_mut(&mut self, index: ops::RangeToInclusive<usize>) -> &mut str {
         IndexMut::index_mut(&mut **self, index)
     }
 }
 
-impl<'bump> ops::Deref for String<'bump> {
+impl<A: Allocator> ops::Deref for String<A> {
     type Target = str;
 
     #[inline]
@@ -2068,28 +1961,28 @@ impl<'bump> ops::Deref for String<'bump> {
     }
 }
 
-impl<'bump> ops::DerefMut for String<'bump> {
+impl<A: Allocator> ops::DerefMut for String<A> {
     #[inline]
     fn deref_mut(&mut self) -> &mut str {
         unsafe { str::from_utf8_unchecked_mut(&mut *self.vec) }
     }
 }
 
-impl<'bump> AsRef<str> for String<'bump> {
+impl<A: Allocator> AsRef<str> for String<A> {
     #[inline]
     fn as_ref(&self) -> &str {
         self
     }
 }
 
-impl<'bump> AsRef<[u8]> for String<'bump> {
+impl<A: Allocator> AsRef<[u8]> for String<A> {
     #[inline]
     fn as_ref(&self) -> &[u8] {
         self.as_bytes()
     }
 }
 
-impl<'bump> fmt::Write for String<'bump> {
+impl<A: Allocator> fmt::Write for String<A> {
     #[inline]
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.push_str(s);
@@ -2103,80 +1996,21 @@ impl<'bump> fmt::Write for String<'bump> {
     }
 }
 
-impl<'bump> Borrow<str> for String<'bump> {
+impl<A: Allocator> Borrow<str> for String<A> {
     #[inline]
     fn borrow(&self) -> &str {
         &self[..]
     }
 }
 
-impl<'bump> BorrowMut<str> for String<'bump> {
+impl<A: Allocator> BorrowMut<str> for String<A> {
     #[inline]
     fn borrow_mut(&mut self) -> &mut str {
         &mut self[..]
     }
 }
 
-/// A draining iterator for `String`.
-///
-/// This struct is created by the [`String::drain`] method. See its
-/// documentation for more information.
-pub struct Drain<'a, 'bump> {
-    /// Will be used as &'a mut String in the destructor
-    string: *mut String<'bump>,
-    /// Start of part to remove
-    start: usize,
-    /// End of part to remove
-    end: usize,
-    /// Current remaining range to remove
-    iter: Chars<'a>,
-}
-
-impl<'a, 'bump> fmt::Debug for Drain<'a, 'bump> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.pad("Drain { .. }")
-    }
-}
-
-unsafe impl<'a, 'bump> Sync for Drain<'a, 'bump> {}
-unsafe impl<'a, 'bump> Send for Drain<'a, 'bump> {}
-
-impl<'a, 'bump> Drop for Drain<'a, 'bump> {
-    fn drop(&mut self) {
-        unsafe {
-            // Use Vec::drain. "Reaffirm" the bounds checks to avoid
-            // panic code being inserted again.
-            let self_vec = (*self.string).as_mut_vec();
-            if self.start <= self.end && self.end <= self_vec.len() {
-                self_vec.drain(self.start..self.end);
-            }
-        }
-    }
-}
-
 // TODO: implement `AsRef<str/[u8]>` and `as_str`
-
-impl<'a, 'bump> Iterator for Drain<'a, 'bump> {
-    type Item = char;
-
-    #[inline]
-    fn next(&mut self) -> Option<char> {
-        self.iter.next()
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-
-impl<'a, 'bump> DoubleEndedIterator for Drain<'a, 'bump> {
-    #[inline]
-    fn next_back(&mut self) -> Option<char> {
-        self.iter.next_back()
-    }
-}
-
-impl<'a, 'bump> FusedIterator for Drain<'a, 'bump> {}
 
 #[cfg(feature = "serde")]
 mod serialize {
@@ -2184,7 +2018,7 @@ mod serialize {
 
     use serde::{Serialize, Serializer};
 
-    impl<'bump> Serialize for String<'bump> {
+    impl<A: Allocator> Serialize for String<A> {
         fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
         where
             S: Serializer,
