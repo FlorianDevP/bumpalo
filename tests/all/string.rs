@@ -1,4 +1,3 @@
-#![cfg(feature = "collections")]
 use crate::check::check;
 use bumpalo::{collections::String, format, Bump};
 use mutatis::check::CheckResult;

@@ -1,4 +1,3 @@
-#![cfg(feature = "collections")]
 use bumpalo::{collections::string::String, Bump};
 use std::panic::AssertUnwindSafe;
 

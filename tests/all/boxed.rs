@@ -1,25 +1,15 @@
-#![cfg(feature = "boxed")]
-#[cfg(feature = "collections")]
 use crate::check::check;
 use bumpalo::boxed::Box;
-#[cfg(feature = "collections")]
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
-#[cfg(feature = "collections")]
 use mutatis::check::CheckResult;
-#[cfg(feature = "collections")]
 use mutatis::Mutate;
-#[cfg(feature = "collections")]
 use std::cell::RefCell;
-#[cfg(feature = "collections")]
 use std::rc::Rc;
 
-#[cfg(feature = "collections")]
 const MAX_BOX_OPS: usize = 64;
-#[cfg(feature = "collections")]
 const MAX_BOX_LEN: usize = 48;
 
-#[cfg(feature = "collections")]
 #[derive(Clone, Debug, Mutate)]
 enum BoxOp {
     Push(u8),
@@ -29,11 +19,9 @@ enum BoxOp {
     Clear,
 }
 
-#[cfg(feature = "collections")]
 #[derive(Clone, Debug, Default, Mutate)]
 struct BoxProgram(std::vec::Vec<BoxOp>);
 
-#[cfg(feature = "collections")]
 #[derive(Debug)]
 struct DropSpy {
     serial: usize,
@@ -41,19 +29,16 @@ struct DropSpy {
     drops: Rc<RefCell<std::vec::Vec<usize>>>,
 }
 
-#[cfg(feature = "collections")]
 impl Drop for DropSpy {
     fn drop(&mut self) {
         self.drops.borrow_mut().push(self.serial);
     }
 }
 
-#[cfg(feature = "collections")]
 fn live_payloads(vec: &BumpVec<'_, Box<'_, DropSpy>>) -> std::vec::Vec<u8> {
     vec.iter().map(|boxed| boxed.payload).collect()
 }
 
-#[cfg(feature = "collections")]
 fn drop_ids_since(drops: &Rc<RefCell<std::vec::Vec<usize>>>, start: usize) -> std::vec::Vec<usize> {
     drops.borrow()[start..].to_vec()
 }
@@ -104,7 +89,6 @@ fn box_is_send_sync() {
     assert_sync(boxed_str);
 }
 
-#[cfg(feature = "collections")]
 #[test]
 fn boxed_vec_operation_sequences_drop_exactly_once() -> CheckResult<BoxProgram> {
     check().run(|program: &BoxProgram| -> Result<(), String> {

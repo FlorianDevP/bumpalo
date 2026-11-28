@@ -209,7 +209,6 @@ fn main() {
                 );
             },
         ),
-        #[cfg(feature = "collections")]
         test!("test Vec::try_reserve and Vec::try_reserve_exact", || {
             use bumpalo::collections::Vec;
 

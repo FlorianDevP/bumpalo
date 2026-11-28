@@ -1,5 +1,3 @@
-#![cfg(feature = "collections")]
-
 use crate::check::check;
 use bumpalo::collections::{CollectIn, String, Vec};
 use bumpalo::Bump;

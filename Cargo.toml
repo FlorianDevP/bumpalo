@@ -24,7 +24,6 @@ bench = false
 name = "benches"
 path = "benches/benches.rs"
 harness = false
-required-features = ["collections"]
 
 [[bench]]
 name = "allocator_api"

@@ -2,11 +2,9 @@ use crate::check::check;
 use bumpalo::Bump;
 use mutatis::check::CheckResult;
 use mutatis::Mutate;
-#[cfg(feature = "allocator_api")]
 use std::alloc::Allocator;
 use std::alloc::Layout;
 use std::mem;
-#[cfg(feature = "allocator_api")]
 use std::ptr::NonNull;
 
 const MAX_ALLOCATOR_OPS: usize = 64;
@@ -131,7 +129,6 @@ fn assert_layout_allocations_match(bump: &mut Bump, live_allocs: &[(usize, usize
 }
 
 #[derive(Clone, Copy, Debug, Mutate)]
-#[cfg(feature = "allocator_api")]
 enum RawCheckpointOp {
     TakeCheckpoint,
     ResetToCheckpoint,
@@ -141,7 +138,6 @@ enum RawCheckpointOp {
     Dealloc,
 }
 
-#[cfg(feature = "allocator_api")]
 impl RawCheckpointOp {
     const MAX_SIZE: usize = 100;
 }
@@ -448,7 +444,6 @@ fn layout_allocation_sequences_preserve_alignment_and_containment(
 }
 
 #[test]
-#[cfg(feature = "collections")]
 fn extending_from_slice() -> CheckResult<(Vec<usize>, Vec<usize>)> {
     check().run(|input: &(Vec<usize>, Vec<usize>)| -> Result<(), String> {
         let (data1, data2) = input;
@@ -472,7 +467,6 @@ fn extending_from_slice() -> CheckResult<(Vec<usize>, Vec<usize>)> {
 }
 
 #[test]
-#[cfg(feature = "collections")]
 fn extending_from_slices() -> CheckResult<Vec<Vec<usize>>> {
     check().run(|data: &Vec<Vec<usize>>| -> Result<(), String> {
         let bump = Bump::new();
@@ -506,7 +500,6 @@ fn extending_from_slices() -> CheckResult<Vec<Vec<usize>>> {
 }
 
 #[test]
-#[cfg(feature = "collections")]
 fn compare_extending_from_slice_and_from_slices() -> CheckResult<Vec<Vec<usize>>> {
     check().run(|data: &Vec<Vec<usize>>| -> Result<(), String> {
         let bump = Bump::new();
@@ -547,7 +540,6 @@ fn compare_extending_from_slice_and_from_slices() -> CheckResult<Vec<Vec<usize>>
 }
 
 #[test]
-#[cfg(feature = "allocator_api")]
 fn stress_raw_checkpoints() -> CheckResult<Vec<RawCheckpointOp>> {
     check().run(|ops: &Vec<RawCheckpointOp>| -> Result<(), String> {
         use bumpalo::RawCheckpoint;

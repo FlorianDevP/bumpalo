@@ -82,21 +82,18 @@ fn try_alloc_try_with_err<T, E: Default>(n: usize) {
     }
 }
 
-#[cfg(feature = "collections")]
 fn format_realloc(bump: &bumpalo::Bump, n: usize) {
     let n = criterion::black_box(n);
     let s = bumpalo::format!(in bump, "Hello {:.*}", n, "World! ");
     criterion::black_box(s);
 }
 
-#[cfg(feature = "collections")]
 fn string_from_str_in(bump: &bumpalo::Bump, str: &str) {
     let str = criterion::black_box(str);
     let s = bumpalo::collections::string::String::from_str_in(str, bump);
     criterion::black_box(s);
 }
 
-#[cfg(feature = "collections")]
 fn string_push_str(bump: &bumpalo::Bump, str: &str) {
     let str = criterion::black_box(str);
     let mut s = bumpalo::collections::string::String::with_capacity_in(str.len(), bump);
@@ -104,7 +101,6 @@ fn string_push_str(bump: &bumpalo::Bump, str: &str) {
     criterion::black_box(s);
 }
 
-#[cfg(feature = "collections")]
 fn extend_u8(bump: &bumpalo::Bump, slice: &[u8]) {
     let slice = criterion::black_box(slice);
     let mut vec = bumpalo::collections::Vec::<u8>::with_capacity_in(slice.len(), bump);
@@ -112,7 +108,6 @@ fn extend_u8(bump: &bumpalo::Bump, slice: &[u8]) {
     criterion::black_box(vec);
 }
 
-#[cfg(feature = "collections")]
 fn extend_from_slice_u8(bump: &bumpalo::Bump, slice: &[u8]) {
     let slice = criterion::black_box(slice);
     let mut vec = bumpalo::collections::Vec::<u8>::with_capacity_in(slice.len(), bump);
@@ -120,7 +115,6 @@ fn extend_from_slice_u8(bump: &bumpalo::Bump, slice: &[u8]) {
     criterion::black_box(vec);
 }
 
-#[cfg(feature = "collections")]
 fn extend_from_slice_copy_u8(bump: &bumpalo::Bump, slice: &[u8]) {
     let slice = criterion::black_box(slice);
     let mut vec = bumpalo::collections::Vec::<u8>::with_capacity_in(slice.len(), bump);

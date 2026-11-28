@@ -1,4 +1,4 @@
-#![cfg(all(feature = "collections", feature = "serde"))]
+#![cfg(feature = "serde")]
 
 use super::assert_eq_json;
 
