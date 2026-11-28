@@ -6,5 +6,6 @@
 #[doc(hidden)]
 pub extern crate alloc as core_alloc;
 
-mod shared;
-mod unique;
+pub mod collections;
+pub mod shared;
+pub mod unique;
