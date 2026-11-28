@@ -213,10 +213,10 @@ allocations are made within the given bump arena:
 use bumpalo::Bump;
 
 // Create a new bump arena.
-let bump = Bump::new();
+let mut bump = Bump::new();
 
 // Create a `Vec` whose elements are allocated within the bump arena.
-let mut v = Vec::new_in(&bump);
+let mut v = Vec::new_in(&mut bump);
 v.push(0);
 v.push(1);
 v.push(2);
